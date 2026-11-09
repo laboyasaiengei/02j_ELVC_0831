@@ -934,7 +934,7 @@ html[data-theme="dark"] .theme-toggle::before{ content:"☀️"; }
     </div>
   </div>
   <div class="mode-switch" id="modeSwitch">
-    <button data-mode="check" class="active">✅ 栽培管理</button>
+    <button data-mode="check" class="active">🌱 栽培管理</button>
     <button data-mode="duty">📅 当番管理</button>
   </div>
 
@@ -3575,7 +3575,7 @@ function render(){
           </div>
           <button class="icon-btn" data-edit-assignee="${section.id}" title="担当を編集">${pencilSvg()}</button>
           <button class="icon-btn" data-edit-alert="${section.id}" title="注意事項を編集" style="font-size:15px;">⚠️</button>
-          <button class="icon-btn" data-edit-notice="${section.id}" title="臨時のお知らせを編集" style="font-size:15px;">📢</button>
+          <button class="icon-btn" data-edit-notice="${section.id}" title="お知らせを編集" style="font-size:15px;">📢</button>
           <button class="icon-btn" data-del-section="${section.id}" title="この場所を削除">${trashSvg()}</button>
         </div>` : ``}
       </div>` : ``}
@@ -3758,7 +3758,7 @@ function render(){
     if(isHistoryMode()) return;
     const sId=el.getAttribute("data-edit-notice");
     const sec=structures[currentTab].find(s=>s.id===sId);
-    const val = prompt(`「${sec.name}」の臨時アナウンスを入力してください(例:台風対応により換気を手動に変更中など)朝・昼・夕の同じ場所すべてに反映されます。空欄で決定すると解除されます。`, sec.notice||"");
+    const val = prompt(`「${sec.name}」のアナウンスを入力してください(例:台風対応により換気を手動に変更中など)朝・昼・夕の同じ場所すべてに反映されます。空欄で決定すると解除されます。`, sec.notice||"");
     if(val===null) return;
     pushUndo(currentTab);
     const newNotice = val.trim();
