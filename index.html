@@ -586,11 +586,18 @@
 
   .pref-month-block{ margin-bottom:18px; }
   .pref-month-head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:2px 0 9px; }
-  .pref-month-head .name{ font-family:"Zen Maru Gothic",sans-serif; font-weight:800; font-size:15px; color:var(--soil-800); display:flex; align-items:center; gap:7px; }
+  .pref-month-head .name{ font-family:"Zen Maru Gothic",sans-serif; font-weight:800; font-size:15px; color:var(--soil-800); display:flex; align-items:center; flex-wrap:nowrap; white-space:nowrap; gap:6px; min-width:0; }
   .pref-month-tag{ font-size:10.5px; font-weight:700; border-radius:999px; padding:3px 9px; white-space:nowrap; }
   .pref-month-tag.next{ background:var(--leaf-600); color:#fff; }
   .pref-month-tag.this{ background:var(--leaf-100); color:var(--ink-soft); }
-  .pref-month-tag.ny{ background:#eaf3fb; color:#2b6c9e; border:1px solid #b9d4ea; }
+  .pref-month-tag.ny{ background:#eaf3fb; color:#2b6c9e; border:1px solid #b9d4ea; font-size:10px; padding:2px 6px; white-space:nowrap; }
+  .cal-ny-note{ font-size:10.5px; font-weight:700; color:var(--alert); white-space:nowrap; margin-left:4px; }
+  .cal-month-title-row{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .cal-month-title-row .cal-title-text{ min-width:0; display:flex; align-items:baseline; flex-wrap:nowrap; white-space:nowrap; gap:0 2px; }
+  @media (max-width:420px){
+    .pref-month-tag{ font-size:10px; padding:2px 6px; }
+    .cal-ny-note{ font-size:10px; margin-left:2px; }
+  }
   .pref-status-row{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:-2px 0 8px; }
   .pref-status-badge{ font-size:10.5px; font-weight:700; border-radius:999px; padding:3px 9px; white-space:nowrap; }
   .pref-status-badge.open{ background:#dff0dc; color:var(--leaf-600); }
@@ -1154,7 +1161,7 @@ html[data-theme="dark"] .theme-toggle::before{ content:"☀️"; }
 <script>
 /* SENTINEL Central Diagnostic v0.2 — production automatic reporting; no user-entered data */
 (function(){
-const ATLAS_APP_VERSION='1.2.5';
+const ATLAS_APP_VERSION='1.2.7';
 window.__atlasAppVersion=ATLAS_APP_VERSION; // 本体側(別のscript)から参照できるように公開
 const APP='atlas-prod', VER=ATLAS_APP_VERSION, CFG={apiKey:"AIzaSyCZOI7sTRGn2xw6VWPkXblb8KW4TM_BcwU",authDomain:"dev-caesar.firebaseapp.com",projectId:"dev-caesar",storageBucket:"dev-caesar.firebasestorage.app",messagingSenderId:"339298618142",appId:"1:339298618142:web:69e5af56d4fb66840f170f"}, SITE="6LffvagtAAAAAMYORF3VlYDdUBemsfqunrxkArCo";
 const QK="sentinelDiagQueue.v0.2."+APP,RK="sentinelDiagRate.v0.2."+APP,origFetch=window.fetch.bind(window),recent=new Map();let app,auth,check,busy=false;
@@ -5318,7 +5325,7 @@ function dutyMonthList(m, allMonths, all){
 function newYearCarryText(m, all){
   if(m.month!==11) return "";
   const last = newYearLastJanDay(m.year+1, all);
-  return last ? `1/${last}までの冬季休業を含む` : "";
+  return last ? `1/${last}まで` : "";
 }
 async function setupNewYearHoliday(){
   const fmt = ds=>{ const d=new Date(ds+"T00:00:00"); return (d.getMonth()+1)+"/"+d.getDate(); };
@@ -5592,13 +5599,13 @@ async function renderPrefPanel(el, skipReload){
   const nextBlock = `
   <div class="pref-month-block">
     <div class="pref-month-head">
-      <div class="name">${nextM.year}年${nextM.month+1}月 <span class="pref-month-tag next">来月・希望日入力</span>${nextNyText ? `<span class="pref-month-tag ny">❄️ ${nextNyText}</span>` : ``}</div>
+      <div class="name">${nextM.year}年${nextM.month+1}月 <span class="pref-month-tag next">来月・希望日入力</span></div>
       <span class="duty-actions">
         ${(prefOpen) ? `<button class="lock-btn" id="prefAllBtn">✅ 全日可能</button>` : ``}
         ${isAdmin ? `<button class="lock-btn" id="prefDeadlineBtn">🔒 締切設定</button>` : ``}
       </span>
     </div>
-    <div class="pref-status-row">${statusBadge}${deadlineInline}</div>
+    <div class="pref-status-row">${statusBadge}${deadlineInline}${nextNyText ? `<span class="pref-month-tag ny">❄️${nextNyText}</span>` : ``}</div>
     <div class="pref-month-sub">${nextSubMsg}</div>
     ${nextRows || `<div class="empty-note">対象の日がありません</div>`}
   </div>`;
@@ -5607,7 +5614,7 @@ async function renderPrefPanel(el, skipReload){
   const thisBlock = `
     <div class="pref-month-block">
       <div class="pref-month-head">
-        <div class="name">${thisM.year}年${thisM.month+1}月 <span class="pref-month-tag this">今月・記録</span>${thisNyText ? `<span class="pref-month-tag ny">❄️ ${thisNyText}</span>` : ``}</div>
+        <div class="name">${thisM.year}年${thisM.month+1}月 <span class="pref-month-tag this">今月・記録</span>${thisNyText ? `<span class="pref-month-tag ny">❄️${thisNyText}</span>` : ``}</div>
       </div>
       <div class="pref-month-sub">記録用の表示です（編集はできません）</div>
       ${thisRows || `<div class="empty-note">対象の日がありません</div>`}
@@ -5817,8 +5824,8 @@ async function renderCalendarPanel(el){
     const list = dutyMonthList(m, months);
     const calNyText = newYearCarryText(m);
     html += `<div class="cal-month-block" id="calMonthBlock${mIdx}" data-year="${m.year}" data-month="${m.month+1}">`;
-        html += `<div class="cal-month-title" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      <span>${m.year}年 ${m.month+1}月${calNyText ? ` <small style="font-weight:600;color:var(--alert);">❄️ ${calNyText}</small>` : ``}</span>
+        html += `<div class="cal-month-title cal-month-title-row">
+      <span class="cal-title-text"><span>${m.year}年 ${m.month+1}月</span>${calNyText ? `<span class="cal-ny-note">❄️${calNyText}</span>` : ``}</span>
       <button type="button" class="lock-btn" data-print-month="${mIdx}" style="font-size:11px;font-weight:600;color:var(--bark);background:var(--leaf-100);border:none;border-radius:999px;padding:5px 11px;cursor:pointer;white-space:nowrap;">PDF保存</button>
     </div>`;
     html += `<div class="cal-grid">`;
