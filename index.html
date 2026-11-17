@@ -590,6 +590,7 @@
   .pref-month-tag{ font-size:10.5px; font-weight:700; border-radius:999px; padding:3px 9px; white-space:nowrap; }
   .pref-month-tag.next{ background:var(--leaf-600); color:#fff; }
   .pref-month-tag.this{ background:var(--leaf-100); color:var(--ink-soft); }
+  .pref-month-tag.ny{ background:#eaf3fb; color:#2b6c9e; border:1px solid #b9d4ea; }
   .pref-status-row{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:-2px 0 8px; }
   .pref-status-badge{ font-size:10.5px; font-weight:700; border-radius:999px; padding:3px 9px; white-space:nowrap; }
   .pref-status-badge.open{ background:#dff0dc; color:var(--leaf-600); }
@@ -775,6 +776,11 @@ html[data-theme="dark"] .cal-cell.past{ opacity:1; background:#111413; border-co
 html[data-theme="dark"] .cal-cell.past.duty{ background:#1c1712; border-color:#3a2f1c; }
 html[data-theme="dark"] .cal-cell.past .cal-num{ color:#5c655e; }
 html[data-theme="dark"] .cal-cell.past.duty .cal-num{ color:#8a7452; }
+/* 冬季休業(管理者ログイン中のカレンダーだけに出る) */
+.cal-cell.winter{ background:#eaf3fb; border-color:#b9d4ea; }
+.cal-cell.winter .cal-num{ color:#2b6c9e; }
+html[data-theme="dark"] .cal-cell.winter, html[data-theme="dark"] .cal-cell.past.winter{ background:#17222c; border-color:#2f4456; }
+html[data-theme="dark"] .cal-cell.winter .cal-num, html[data-theme="dark"] .cal-cell.past.winter .cal-num{ color:#7fb4de; }
 html[data-theme="dark"] .cal-cell.past .cal-label,
 html[data-theme="dark"] .cal-cell.past .cal-people,
 html[data-theme="dark"] .cal-dow{ color:#c3cdc0; }
@@ -4856,7 +4862,8 @@ function isDutyDate(dateStr){
   const d = new Date(dateStr+"T00:00:00");
   if(isWeekend(d)) return true;
   if(japaneseHolidayName(d)) return true;
-  if(specialDates[dateStr] && specialDates[dateStr].custom) return true;
+  // 冬季休業(group:"newyear")は管理者のカレンダー専用の表示なので、当番が必要な日の判定には使わない
+  if(specialDates[dateStr] && specialDates[dateStr].custom && specialDates[dateStr].group!=="newyear") return true;
   return false;
 }
 
@@ -5271,6 +5278,97 @@ function monthDates(year,month){ // month: 0-11
   return { first, list };
 }
 
+/* ---- 冬季休業(12月の当番と一緒に登録・表示する特例日グループ) ----
+   special_datesに group:"newyear" 付きで保存する(バックアップ/復元/取消もそのまま対応)。
+   管理者ログイン中のカレンダー画面(と月指定データ表示)だけで、12月の一覧に翌年1月の冬季休業分をつなげて出す。 */
+function newYearDates(all){
+  if(!all && !isAdmin) return []; // カレンダー側は管理者ログイン中だけ。all=true(希望表用)は誰でも
+  return Object.keys(specialDates).filter(ds=>specialDates[ds] && specialDates[ds].group==="newyear").sort();
+}
+function isWinterBreak(ds){
+  return !!(isAdmin && specialDates[ds] && specialDates[ds].group==="newyear");
+}
+function calLabelFor(ds){ // カレンダー画面用のラベル(冬季休業の日は管理者にだけ「冬季休業」と出す)
+  return isWinterBreak(ds) ? "冬季休業" : labelForDate(ds);
+}
+function isWinterAny(ds){ // 希望表用: ログインに関係なく冬季休業の日か
+  return !!(specialDates[ds] && specialDates[ds].group==="newyear");
+}
+function newYearLastJanDay(year, all){ // year年1月の冬季休業の最終日(なければ0)
+  const jan = newYearDates(all).filter(ds=>ds.indexOf(year+"-01-")===0);
+  return jan.length ? parseInt(jan[jan.length-1].slice(8),10) : 0;
+}
+// 当番管理画面用の「その月に並べる日付一覧」。
+// allMonths: 同じ画面に並べる月([{year,month}])。12月が一緒に出る場合だけ1月側から冬季休業分を除き、二重表示を避ける。
+function dutyMonthList(m, allMonths, all){
+  let list = monthDates(m.year, m.month).list.slice();
+  if(newYearDates(all).length===0) return list;
+  if(m.month===11){
+    const last = newYearLastJanDay(m.year+1, all);
+    for(let day=1; day<=last; day++) list.push((m.year+1)+"-01-"+pad2(day));
+  }else if(m.month===0){
+    const decShown = (allMonths||[]).some(x=>x.year===m.year-1 && x.month===11);
+    if(decShown){
+      const last = newYearLastJanDay(m.year, all);
+      list = list.filter(ds=>parseInt(ds.slice(8),10)>last);
+    }
+  }
+  return list;
+}
+function newYearCarryText(m, all){
+  if(m.month!==11) return "";
+  const last = newYearLastJanDay(m.year+1, all);
+  return last ? `1/${last}までの冬季休業を含む` : "";
+}
+async function setupNewYearHoliday(){
+  const fmt = ds=>{ const d=new Date(ds+"T00:00:00"); return (d.getMonth()+1)+"/"+d.getDate(); };
+  const cur = newYearDates();
+  if(cur.length){
+    if(confirm(`現在の冬季休業: ${fmt(cur[0])}〜${fmt(cur[cur.length-1])}\n解除しますか？\n「キャンセル」を選ぶと日程の変更へ進みます。`)){
+      pushDutyUndo();
+      try{
+        await Promise.all(cur.map(ds=>specialDatesCol().doc(ds).delete()));
+        cur.forEach(ds=>{ delete specialDates[ds]; });
+        scheduleDutyAutoBackup();
+        showToast("冬季休業を解除しました");
+      }catch(e){ toastFail("冬季休業の解除", e); }
+      renderDutyPanel();
+      return;
+    }
+  }
+  const y = new Date().getFullYear();
+  const startStr = await atlasPickDateWheel(cur.length ? cur[0] : `${y}-12-29`, "冬季休業の開始日");
+  if(startStr===null) return;
+  const defEnd = cur.length ? cur[cur.length-1]
+    : (startStr.slice(5,7)==="12" ? `${parseInt(startStr.slice(0,4),10)+1}-01-03` : startStr);
+  const endStr = await atlasPickDateWheel(defEnd < startStr ? startStr : defEnd, "冬季休業の終了日");
+  if(endStr===null) return;
+  if(endStr < startStr){ showToast("終了日は開始日以降を選んでください"); return; }
+  const dates = [];
+  const sd0 = new Date(startStr+"T00:00:00");
+  for(let i=0; i<40; i++){
+    const dt = new Date(sd0.getFullYear(), sd0.getMonth(), sd0.getDate()+i);
+    const ds = dateKey(dt);
+    if(ds > endStr) break;
+    dates.push(ds);
+  }
+  if(dates[dates.length-1] !== endStr){ showToast("冬季休業は最長でも約1か月以内で指定してください"); return; }
+  pushDutyUndo();
+  try{
+    const keep = new Set(dates);
+    await Promise.all(cur.filter(ds=>!keep.has(ds)).map(ds=>specialDatesCol().doc(ds).delete()));
+    cur.filter(ds=>!keep.has(ds)).forEach(ds=>{ delete specialDates[ds]; });
+    for(const ds of dates){
+      const data = Object.assign({}, specialDates[ds] || {}, { custom:false, label:"", group:"newyear" });
+      await specialDatesCol().doc(ds).set(data);
+      specialDates[ds] = data;
+    }
+    scheduleDutyAutoBackup();
+    showToast(`冬季休業 ${fmt(dates[0])}〜${fmt(dates[dates.length-1])} を登録しました`);
+  }catch(e){ toastFail("冬季休業の登録", e); }
+  renderDutyPanel();
+}
+
 /* ---- 当番管理: 初回表示時にだけ関連データをまとめて取得 ----
    roster / adminPassword(adminPasswordCurrent) / prefDeadline / fiscalPresets は
    当番管理内でしか参照されないため、栽培管理しか使わないユーザーでは
@@ -5411,7 +5509,7 @@ async function renderDataPanel(el){
 function prefRowHtml(ds, editable){
   const d = new Date(ds+"T00:00:00");
   const dow = ["日","月","火","水","木","金","土"][d.getDay()];
-  const label = labelForDate(ds);
+  const label = isWinterAny(ds) ? "冬季休業" : labelForDate(ds);
   const wants = preferences[ds] || {};
   const prio = priorities[ds] || {};
   const names = Object.keys(wants).filter(n=>wants[n]);
@@ -5442,8 +5540,11 @@ async function renderPrefPanel(el, skipReload){
   const now = new Date();
   const thisM = { year: now.getFullYear(), month: now.getMonth() };
   const nextM = { year: now.getMonth()===11 ? now.getFullYear()+1 : now.getFullYear(), month: (now.getMonth()+1)%12 };
-  const thisDates = monthDates(thisM.year, thisM.month).list.filter(isDutyDate);
-  const nextDates = monthDates(nextM.year, nextM.month).list.filter(isDutyDate);
+  const prefMonths = [thisM, nextM];
+  const thisDates = dutyMonthList(thisM, prefMonths, true).filter(ds=>isDutyDate(ds) || isWinterAny(ds));
+  const nextDates = dutyMonthList(nextM, prefMonths, true).filter(ds=>isDutyDate(ds) || isWinterAny(ds));
+  const nextNyText = newYearCarryText(nextM, true);
+  const thisNyText = newYearCarryText(thisM, true);
 
   if(!skipReload){
     await loadPreferencesRange(thisDates.concat(nextDates));
@@ -5491,7 +5592,7 @@ async function renderPrefPanel(el, skipReload){
   const nextBlock = `
   <div class="pref-month-block">
     <div class="pref-month-head">
-      <div class="name">${nextM.year}年${nextM.month+1}月 <span class="pref-month-tag next">来月・希望日入力</span></div>
+      <div class="name">${nextM.year}年${nextM.month+1}月 <span class="pref-month-tag next">来月・希望日入力</span>${nextNyText ? `<span class="pref-month-tag ny">❄️ ${nextNyText}</span>` : ``}</div>
       <span class="duty-actions">
         ${(prefOpen) ? `<button class="lock-btn" id="prefAllBtn">✅ 全日可能</button>` : ``}
         ${isAdmin ? `<button class="lock-btn" id="prefDeadlineBtn">🔒 締切設定</button>` : ``}
@@ -5506,7 +5607,7 @@ async function renderPrefPanel(el, skipReload){
   const thisBlock = `
     <div class="pref-month-block">
       <div class="pref-month-head">
-        <div class="name">${thisM.year}年${thisM.month+1}月 <span class="pref-month-tag this">今月・記録</span></div>
+        <div class="name">${thisM.year}年${thisM.month+1}月 <span class="pref-month-tag this">今月・記録</span>${thisNyText ? `<span class="pref-month-tag ny">❄️ ${thisNyText}</span>` : ``}</div>
       </div>
       <div class="pref-month-sub">記録用の表示です（編集はできません）</div>
       ${thisRows || `<div class="empty-note">対象の日がありません</div>`}
@@ -5612,6 +5713,7 @@ function openSpecialDateModal(){
   custom: existing.custom || !isDutyDate(ds) ? true : (existing.custom||false),
   label: label
 };
+    if(existing.group) data.group = existing.group; // 冬季休業の日は、名前を変えてもグループを維持
     // 元々土日祝でない日を追加した場合は「管理が必要な日」として扱う
     if(!isWeekend(new Date(ds+"T00:00:00")) && !japaneseHolidayName(new Date(ds+"T00:00:00"))) data.custom = true;
     pushDutyUndo();
@@ -5634,7 +5736,7 @@ function renderSpecialDateList(){
     return `
       <div class="special-date-row">
         <div class="sd-date">${ds}</div>
-        <div class="sd-label">${escapeHtml(sd.label||"")}${sd.custom?" (追加日)":""}</div>
+        <div class="sd-label">${escapeHtml(sd.group==="newyear" ? "冬季休業" : (sd.label||""))}${sd.custom?" (追加日)":""}</div>
         <button data-sd-del="${ds}">×</button>
       </div>`;
   }).join("") : `<div class="empty-note">まだ登録がありません</div>`;
@@ -5697,9 +5799,9 @@ async function renderCalendarPanel(el){
     { year: now.getMonth()===11 ? now.getFullYear()+1 : now.getFullYear(), month: (now.getMonth()+1)%12 }
   ];
   let allDates = [];
-  months.forEach(m=>{ allDates = allDates.concat(monthDates(m.year, m.month).list); });
+  months.forEach(m=>{ allDates = allDates.concat(dutyMonthList(m, months)); });
   await loadCalendarRange(allDates);
-  await loadPreferencesRange(allDates.filter(isDutyDate));
+  await loadPreferencesRange(allDates.filter(ds=>isDutyDate(ds) || isWinterBreak(ds)));
     let html = `<div class="duty-section-title"><span class="title-text">当番カレンダー</span>
     <span class="duty-actions">
       <button class="lock-btn" id="editorLockBtn">${isAdmin?"🔓 管理者モード解除":"🔒 管理者パスワード入力"}</button>
@@ -5709,25 +5811,28 @@ async function renderCalendarPanel(el){
   <div class="duty-actions-row"><div class="scroll-row">
     <button class="lock-btn" id="monthDataBtn">🔒 月を指定してデータ表示</button>
     <button class="lock-btn" id="specialDateBtn">🔒 特例日を管理</button>
+    <button class="lock-btn" id="newYearBtn">❄️ 冬季休業を設定</button>
   </div></div>` : ``}`;
     months.forEach((m, mIdx)=>{
-    const { list } = monthDates(m.year, m.month);
+    const list = dutyMonthList(m, months);
+    const calNyText = newYearCarryText(m);
     html += `<div class="cal-month-block" id="calMonthBlock${mIdx}" data-year="${m.year}" data-month="${m.month+1}">`;
         html += `<div class="cal-month-title" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      <span>${m.year}年 ${m.month+1}月</span>
+      <span>${m.year}年 ${m.month+1}月${calNyText ? ` <small style="font-weight:600;color:var(--alert);">❄️ ${calNyText}</small>` : ``}</span>
       <button type="button" class="lock-btn" data-print-month="${mIdx}" style="font-size:11px;font-weight:600;color:var(--bark);background:var(--leaf-100);border:none;border-radius:999px;padding:5px 11px;cursor:pointer;white-space:nowrap;">PDF保存</button>
     </div>`;
     html += `<div class="cal-grid">`;
     ["日","月","火","水","木","金","土"].forEach(d=>{ html += `<div class="cal-dow">${d}</div>`; });
-    const firstDow = new Date(m.year,m.month,1).getDay();
+    const firstDow = new Date(list[0]+"T00:00:00").getDay();
     for(let i=0;i<firstDow;i++){ html += `<div class="cal-cell empty"></div>`; }
     list.forEach(ds=>{
       const d = new Date(ds+"T00:00:00");
-      const duty = isDutyDate(ds);
+      const winter = isWinterBreak(ds);
+      const duty = isDutyDate(ds) || winter;
       const people = calendarAssign[ds] || [];
-              html += `<div class="cal-cell ${duty?"duty":""}${ds<todayStr?" past":""}${ds===todayStr?" today":""}" data-cal-date="${ds}">
-        <div class="cal-num-row"><span class="cal-num">${d.getDate()}</span>${calendarChanged[ds] ? `<span class="cal-change-mark" title="当番変更あり">🔁</span>` : ``}</div>
-        ${duty ? `<div class="cal-label">${escapeHtml(labelForDate(ds))}</div>` : ``}
+              html += `<div class="cal-cell ${duty?"duty":""}${winter?" winter":""}${ds<todayStr?" past":""}${ds===todayStr?" today":""}" data-cal-date="${ds}">
+        <div class="cal-num-row"><span class="cal-num">${(d.getMonth()!==m.month) ? (d.getMonth()+1)+"/"+d.getDate() : d.getDate()}</span>${calendarChanged[ds] ? `<span class="cal-change-mark" title="当番変更あり">🔁</span>` : ``}</div>
+        ${duty ? `<div class="cal-label">${escapeHtml(calLabelFor(ds))}</div>` : ``}
         ${people.length ? `<div class="cal-people">${people.map(name=>`<span class="cal-person">${escapeHtml(name)}</span>`).join("")}</div>` : ``}
       </div>`;
     });
@@ -5742,6 +5847,13 @@ async function renderCalendarPanel(el){
     monthDataBtnEl.addEventListener("click", ()=>{
       if(!unlockAdmin()) return;
       openMonthDataModal();
+    });
+  }
+  const newYearBtnEl = document.getElementById("newYearBtn");
+  if(newYearBtnEl){
+    newYearBtnEl.addEventListener("click", ()=>{
+      if(!unlockAdmin()) return;
+      setupNewYearHoliday();
     });
   }
   const specialDateBtnEl = document.getElementById("specialDateBtn");
@@ -5774,7 +5886,8 @@ async function renderCalendarPanel(el){
   const parts = ymVal.split("-").map(s=>parseInt(String(s).trim(),10));
   const y=parts[0], m=parts[1];
   if(isNaN(y) || isNaN(m) || m<1 || m>12){ showToast("「年-月」の形式で入力してください(例: 2026-4)"); return; }
-  const dates = monthDates(y, m-1).list.filter(isDutyDate);
+  const dates = dutyMonthList({year:y, month:m-1}, [{year:y, month:m-1}])
+    .filter(ds=>isDutyDate(ds) || isWinterBreak(ds));
   const subEl = document.getElementById("monthDataSub");
   const bodyEl = document.getElementById("monthDataBody");
   subEl.textContent = `${y}年${m}月 ・ ${type==="1"?"希望表":"当番カレンダー"}`;
@@ -5804,7 +5917,7 @@ async function renderCalendarPanel(el){
       const people = calendarAssign[ds]||[];
       return `<div class="special-date-row">
         <div class="sd-date">${d.getMonth()+1}/${d.getDate()}(${dow})</div>
-        <div class="sd-label">${escapeHtml(labelForDate(ds))}: ${people.length?escapeHtml(people.join("・")):"未割当"}</div>
+        <div class="sd-label">${escapeHtml(calLabelFor(ds))}: ${people.length?escapeHtml(people.join("・")):"未割当"}</div>
       </div>`;
     }).join("");
   }
@@ -5812,8 +5925,9 @@ async function renderCalendarPanel(el){
 async function openCalendarDayModal(ds){
   const d = new Date(ds+"T00:00:00");
   const dow = ["日","月","火","水","木","金","土"][d.getDay()];
-  const duty = isDutyDate(ds);
-  const label = labelForDate(ds);
+  const winter = isWinterBreak(ds);
+  const duty = isDutyDate(ds) || winter;
+  const label = calLabelFor(ds);
   const wants = preferences[ds] || {};
   const wanterNames = Object.keys(wants).filter(n=>wants[n]);
   const prio = priorities[ds] || {};
