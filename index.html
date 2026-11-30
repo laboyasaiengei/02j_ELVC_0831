@@ -5289,16 +5289,16 @@ function monthDates(year,month){ // month: 0-11
    special_datesに group:"newyear" 付きで保存する(バックアップ/復元/取消もそのまま対応)。
    管理者ログイン中のカレンダー画面(と月指定データ表示)だけで、12月の一覧に翌年1月の冬季休業分をつなげて出す。 */
 function newYearDates(all){
-  if(!all && !isAdmin) return []; // カレンダー側は管理者ログイン中だけ。all=true(希望表用)は誰でも
+  // 冬季休業の日は、希望表・カレンダーとも誰でも表示する(all引数は互換のため残している)
   return Object.keys(specialDates).filter(ds=>specialDates[ds] && specialDates[ds].group==="newyear").sort();
 }
 function isWinterBreak(ds){
-  return !!(isAdmin && specialDates[ds] && specialDates[ds].group==="newyear");
+  return !!(specialDates[ds] && specialDates[ds].group==="newyear");
 }
-function calLabelFor(ds){ // カレンダー画面用のラベル(冬季休業の日は管理者にだけ「冬季休業」と出す)
+function calLabelFor(ds){ // カレンダー画面用のラベル(冬季休業の日は「冬季休業」と出す)
   return isWinterBreak(ds) ? "冬季休業" : labelForDate(ds);
 }
-function isWinterAny(ds){ // 希望表用: ログインに関係なく冬季休業の日か
+function isWinterAny(ds){ // 希望表用: 冬季休業の日か
   return !!(specialDates[ds] && specialDates[ds].group==="newyear");
 }
 function newYearLastJanDay(year, all){ // year年1月の冬季休業の最終日(なければ0)
