@@ -1426,22 +1426,50 @@ async function atlasRestAuthRequest(){
   atlasRestAuthReady=true;
   return true;
 }
-/* ---- 管理者セッション（メモリのみ。localStorage/sessionStorageには保存しない） ---- */
-const ATLAS_ADMIN_WINDOW_MS = 30 * 60 * 1000;
+/* ---- 管理者セッション（メモリのみ。localStorage/sessionStorageには保存しない） ----
+   ログアウト（管理者モード解除）するか、ページを閉じる/再読み込みするまで有効。
+   IDトークン(約1時間)は refreshToken で自動更新する。 */
 let atlasAdminIdToken = "";
-let atlasAdminExpiresAt = 0;
+let atlasAdminRefreshToken = "";
+let atlasAdminExpiresAt = 0;   // IDトークン自体の有効期限
+let atlasAdminRefreshing = null;
 
 function atlasAdminIsActive(){
-  if(!atlasAdminIdToken) return false;
-  if(Date.now() >= atlasAdminExpiresAt){
-    atlasAdminLogout();
-    return false;
-  }
-  return true;
+  return !!atlasAdminRefreshToken;
 }
 function atlasAdminLogout(){
   atlasAdminIdToken = "";
+  atlasAdminRefreshToken = "";
   atlasAdminExpiresAt = 0;
+  atlasAdminRefreshing = null;
+}
+// IDトークンが切れかけなら更新する。通信エラー時は例外（セッションは維持）、
+// Firebaseに明確に拒否された時（パスワード変更・アカウント無効化など）はログアウトして false。
+async function atlasAdminRefreshIdToken(force){
+  if(!atlasAdminRefreshToken) return false;
+  if(!force && atlasAdminIdToken && Date.now() < atlasAdminExpiresAt) return true;
+  if(atlasAdminRefreshing) return atlasAdminRefreshing;
+  const usedToken = atlasAdminRefreshToken;
+  atlasAdminRefreshing = (async ()=>{
+    const res = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(firebaseConfig.apiKey)}`,{
+      method:"POST",
+      headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      body:"grant_type=refresh_token&refresh_token="+encodeURIComponent(usedToken),
+      cache:"no-store"
+    });
+    if(!res.ok){
+      if(res.status >= 500 || res.status === 429) throw new Error("ADMIN_REFRESH_TRANSIENT");
+      if(atlasAdminRefreshToken === usedToken) atlasAdminLogout();
+      return false;
+    }
+    const data = await res.json();
+    if(!data.id_token) throw new Error("ADMIN_REFRESH_NO_TOKEN");
+    atlasAdminIdToken = data.id_token;
+    if(data.refresh_token) atlasAdminRefreshToken = data.refresh_token;
+    atlasAdminExpiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000 - 60000;
+    return true;
+  })().finally(()=>{ atlasAdminRefreshing = null; });
+  return atlasAdminRefreshing;
 }
 const ATLAS_LOGIN_FAIL_KEY = "atlasAdminLoginFail.v1";
 const ATLAS_LOGIN_FAIL_LIMIT = 3;
@@ -1491,17 +1519,21 @@ async function atlasAdminLogin(email, password){
     throw new Error("ADMIN_LOGIN_FAILED");
   }
   const data = await res.json();
-  if(!data.idToken) throw new Error("ADMIN_LOGIN_FAILED");
+  if(!data.idToken || !data.refreshToken) throw new Error("ADMIN_LOGIN_FAILED");
   atlasAdminLoginClearFailures();
   atlasAdminAudit({ event: "login-ok", account: data.email || email, uid: data.localId });
   const tokenLife = (Number(data.expiresIn) || 3600) * 1000 - 60000;
   atlasAdminIdToken = data.idToken;
-  atlasAdminExpiresAt = Date.now() + Math.min(ATLAS_ADMIN_WINDOW_MS, tokenLife);
+  atlasAdminRefreshToken = data.refreshToken;
+  atlasAdminExpiresAt = Date.now() + tokenLife;
   return true;
 }
 async function atlasRestAuthHeaders(){
   let token;
   if(atlasAdminIsActive()){
+    try{ await atlasAdminRefreshIdToken(false); }catch(e){ /* 通信エラー時は現在のトークンで続行 */ }
+  }
+  if(atlasAdminIsActive() && atlasAdminIdToken){
     token = atlasAdminIdToken;
   }else{
     if(!atlasRestIdToken) await atlasRestAuthRequest();
@@ -1537,6 +1569,12 @@ async function atlasRestSecureHeaders(){
    SENTINEL側はこれを使って同じリクエストを1回だけ再試行し、
    成功すれば(=単なるトークン失効だった場合)重大エラーとしては通報しない。 */
 window.__sentinelFsReauth=async function(){
+  if(atlasAdminIsActive()){
+    try{
+      await atlasAdminRefreshIdToken(true);
+      if(atlasAdminIsActive() && atlasAdminIdToken) return atlasAdminIdToken;
+    }catch(e){}
+  }
   atlasRestIdToken="";
   await atlasRestAuthRequest();
   return atlasRestIdToken||null;
@@ -4298,7 +4336,7 @@ function atlasEnsureAdminLoginModal(){
   ov.innerHTML = `
     <div class="modal-sheet">
       <div class="modal-title">管理者ログイン</div>
-      <div class="modal-sub">管理者アカウントでログインしてください（30分間有効）</div>
+      <div class="modal-sub">管理者アカウントでログインしてください（ログアウトするまで有効）</div>
       <input type="email" id="adminLoginEmail" autocomplete="username" placeholder="メールアドレス" style="${inputStyle}">
       <input type="password" id="adminLoginPassword" autocomplete="current-password" placeholder="パスワード" style="${inputStyle}">
       <div id="adminLoginError" style="min-height:18px; margin:8px 0 2px; font-size:12.5px; color:var(--alert);"></div>
@@ -4387,11 +4425,11 @@ function openRestorePasscodeModal(onSuccess){
   openAdminLoginModal(()=>{ if(onSuccess) onSuccess(); });
 }
 
-/* ---- 有効時間(30分)が切れたら、画面も自動でロック表示に戻す ---- */
+/* ---- ログインが無効になった時（パスワード変更など）、画面も自動でロック表示に戻す ---- */
 setInterval(()=>{
   if(isAdmin && !atlasAdminIsActive()){
     isAdmin = false;
-    showToast("管理者ログインの有効時間が切れました");
+    showToast("管理者ログインが無効になりました。再ログインしてください");
     Promise.resolve(renderDutyPanel()).catch(()=>{});
   }
 }, 5000);
