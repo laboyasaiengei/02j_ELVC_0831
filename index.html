@@ -1163,7 +1163,7 @@ html[data-theme="dark"] .theme-toggle::before{ content:"☀️"; }
 <script>
 /* SENTINEL Central Diagnostic v0.2 — production automatic reporting; no user-entered data */
 (function(){
-const ATLAS_APP_VERSION='1.3';
+const ATLAS_APP_VERSION='1.3.1';
 window.__atlasAppVersion=ATLAS_APP_VERSION; // 本体側(別のscript)から参照できるように公開
 const APP='atlas-prod', VER=ATLAS_APP_VERSION, CFG={apiKey:"AIzaSyCZOI7sTRGn2xw6VWPkXblb8KW4TM_BcwU",authDomain:"dev-caesar.firebaseapp.com",projectId:"dev-caesar",storageBucket:"dev-caesar.firebasestorage.app",messagingSenderId:"339298618142",appId:"1:339298618142:web:69e5af56d4fb66840f170f"}, SITE="6LffvagtAAAAAMYORF3VlYDdUBemsfqunrxkArCo";
 const QK="sentinelDiagQueue.v0.2."+APP,RK="sentinelDiagRate.v0.2."+APP,origFetch=window.fetch.bind(window),recent=new Map();let app,auth,check,busy=false;
@@ -2803,7 +2803,7 @@ function atlasBuildHolidayDutyMessage(duty){
     return `${d.getMonth()+1}/${d.getDate()}(${dow})　${people.length ? people.join("・") : "未定"}`;
   });
   return ["おつかれさまです。", "明日以降の休日当番は下記の通りです。よろしくお願いします。"]
-    .concat(lines, ["各自でタスクの更新をお願いします。"])
+    .concat(lines, ["必要な方はタスクの更新をお願いします。"])
     .join("\n");
 }
 async function atlasCopyTextToClipboard(text){
@@ -2870,10 +2870,7 @@ function atlasEnsureDutyMessageModal(){
     showToast(ok ? "コピーしました" : "コピーに失敗しました。文面を長押しして手動でコピーしてください");
   });
   document.getElementById("dutyMsgLine").addEventListener("click", ()=>{
-    const text = document.getElementById("dutyMsgText").value;
-    const url = "https://line.me/R/msg/text/?" + encodeURIComponent(text);
-    const w = window.open(url, "_blank");
-    if(!w) window.location.href = url;
+    atlasOpenLineShare(document.getElementById("dutyMsgText").value);
   });
   document.getElementById("dutyMsgClose").addEventListener("click", ()=>{
     ov.classList.remove("show");
@@ -2884,6 +2881,129 @@ function openDutyMessageModal(){
   const ov = atlasEnsureDutyMessageModal();
   ov.classList.add("show");
   atlasRefreshDutyMessage();
+}
+
+/* ---- LINE送信の共通処理（スマホ: LINEの送信画面を開く / PC: コピーして貼り付けてもらう） ---- */
+function atlasOpenLineShare(text){
+  const ua = navigator.userAgent;
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if(!isMobile){
+    // PC版LINEは外部から文面を渡す方法に対応していないため、コピーして貼り付けてもらう
+    atlasCopyTextToClipboard(text).then(ok=>{
+      showToast(ok ? "コピーしました。LINE（PC版）に貼り付けて送信してください" : "コピーに失敗しました。文面を選択してコピーしてください");
+    });
+    return;
+  }
+  const url = "https://line.me/R/msg/text/?" + encodeURIComponent(text);
+  const w = window.open(url, "_blank");
+  if(!w) window.location.href = url;
+}
+
+/* ---- 栽培管理の更新連絡（追加・削除・変更のあとに出す。スキップ可・複数の更新をまとめて送れる） ---- */
+let atlasCultNoticeQueue = [];      // まとめて送る更新の一覧
+let atlasCultNoticeSent = false;    // コピー/LINE済みなら、次の更新は新しい文面から始める
+let atlasCultNoticeLastAt = 0;
+const ATLAS_CULT_NOTICE_STALE_MS = 30*60*1000;   // 30分以上あいたら、前の更新は持ち越さない
+
+function atlasFmtTabsForNotice(tabs){
+  const set = new Set(tabs);
+  return TAB_ORDER.filter(t=>set.has(t)).map(t=>TAB_LABELS[t]).join("/");
+}
+// entries: [{ kind, place, tabs, text, beforeText }]
+//   kind: "add" | "remove" | "edit" | "removeSection"（タスク・場所）
+//         "announce" | "announceClear"（全体連絡） "alert" | "alertClear"（注意） "notice" | "noticeClear"（お知らせ）
+// 「栽培管理」は一番先頭の見出しだけに入れる。同じ場所・同じ時間帯の連続した追加/削除は1つにまとめる。
+const ATLAS_NOTICE_HEADS = {
+  add:"追加", remove:"削除", edit:"変更", removeSection:"削除",
+  announce:"全体連絡", announceClear:"全体連絡解除",
+  alert:"注意", alertClear:"注意解除",
+  notice:"お知らせ", noticeClear:"お知らせ解除"
+};
+// 締めが「ありがとうございました」になる種類（それ以外は「よろしくお願いします」）
+const ATLAS_NOTICE_THANKS_KINDS = ["remove","removeSection","announceClear","alertClear","noticeClear"];
+function atlasBuildCultivationNotice(entries){
+  const blocks = [];
+  entries.forEach(en=>{
+    const tabsLabel = atlasFmtTabsForNotice(en.tabs || []);
+    const last = blocks[blocks.length-1];
+    const canMerge = last && (en.kind==="add" || en.kind==="remove")
+      && last.kind===en.kind && last.place===(en.place||"") && last.tabsLabel===tabsLabel;
+    if(canMerge) last.items.push(en);
+    else blocks.push({ kind:en.kind, place:en.place||"", tabsLabel, items:[en] });
+  });
+  const lines = ["おつかれさまです"];
+  blocks.forEach((bk, i)=>{
+    const head = ATLAS_NOTICE_HEADS[bk.kind] || "更新";
+    lines.push(`【${i===0 ? "栽培管理・" : ""}${head}】`);
+    const where = `${bk.place} ${bk.tabsLabel}`.trim();
+    if(where) lines.push(where);   // 全体連絡には場所・時間帯の行を付けない
+    bk.items.forEach(it=>{
+      if(it.kind==="edit"){
+        lines.push("変更前");
+        lines.push("・" + it.beforeText);
+        lines.push("変更後");
+        lines.push("・" + it.text);
+      }else if(it.kind==="removeSection"){
+        lines.push("全削除しました");
+      }else{
+        lines.push("・" + it.text);
+      }
+    });
+    lines.push(ATLAS_NOTICE_THANKS_KINDS.indexOf(bk.kind)>=0 ? "ありがとうございました" : "よろしくお願いします");
+  });
+  return lines.join("\n");
+}
+function atlasRenderCultivationNotice(){
+  document.getElementById("cultNoticeText").value = atlasBuildCultivationNotice(atlasCultNoticeQueue);
+  document.getElementById("cultNoticeCount").textContent =
+    `${atlasCultNoticeQueue.length}件の更新をまとめています。他にも更新がある場合は「続けて更新する」を押してください`;
+}
+function atlasOpenCultivationNotice(info){
+  const now = Date.now();
+  if(atlasCultNoticeSent || (now - atlasCultNoticeLastAt) > ATLAS_CULT_NOTICE_STALE_MS) atlasCultNoticeQueue = [];
+  atlasCultNoticeSent = false;
+  atlasCultNoticeLastAt = now;
+  atlasCultNoticeQueue.push(info);
+
+  let ov = document.getElementById("cultNoticeModal");
+  if(!ov){
+    const boxStyle = "display:block; width:100%; box-sizing:border-box; border:1.5px solid var(--line); border-radius:10px; padding:10px 12px; font-size:15px; color:var(--ink); background:var(--surface-2,#fff); margin-top:10px; font-family:inherit; line-height:1.6; resize:vertical;";
+    ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.id = "cultNoticeModal";
+    ov.innerHTML = `
+      <div class="modal-sheet">
+        <div class="modal-title">更新の連絡メッセージ</div>
+        <div class="modal-sub" id="cultNoticeCount"></div>
+        <textarea id="cultNoticeText" rows="10" style="${boxStyle}"></textarea>
+        <button class="modal-close" id="cultNoticeCopy" style="background:var(--leaf-600); color:#fff;">コピー</button>
+        <button class="modal-close" id="cultNoticeLine" style="background:#06C755; color:#fff;">LINEで送る</button>
+        <button class="modal-close" id="cultNoticeNext">続けて更新する</button>
+        <button class="modal-close" id="cultNoticeSkip">スキップ（送らない）</button>
+      </div>`;
+    document.body.appendChild(ov);
+    document.getElementById("cultNoticeCopy").addEventListener("click", async ()=>{
+      const ok = await atlasCopyTextToClipboard(document.getElementById("cultNoticeText").value);
+      if(ok) atlasCultNoticeSent = true;
+      showToast(ok ? "コピーしました" : "コピーに失敗しました。文面を長押しして手動でコピーしてください");
+    });
+    document.getElementById("cultNoticeLine").addEventListener("click", ()=>{
+      atlasCultNoticeSent = true;
+      atlasOpenLineShare(document.getElementById("cultNoticeText").value);
+    });
+    document.getElementById("cultNoticeNext").addEventListener("click", ()=>{
+      atlasCultNoticeSent = false;
+      ov.classList.remove("show");
+      showToast("続けて更新できます。次の更新と合わせて1通にまとめます");
+    });
+    document.getElementById("cultNoticeSkip").addEventListener("click", ()=>{
+      atlasCultNoticeQueue = [];
+      atlasCultNoticeSent = false;
+      ov.classList.remove("show");
+    });
+  }
+  atlasRenderCultivationNotice();
+  ov.classList.add("show");
 }
 /* URLの自動リンク化: HTMLエスケープ後にURLをaタグへ置換 */
 function linkify(str){
@@ -3075,9 +3195,15 @@ async function atlasPollAnnouncement(){
     atlasApplyAnnouncement(d.announcement, d.announcementColor);
   }catch(err){ /* アナウンス取得の失敗は、栽培管理本体の同期に影響させない */ }
 }
+// 全体連絡の連絡文は、黄(標準)と赤のときだけ作る。青はちょっとしたお知らせ用なので作らない。
+function announceIsImportantColor(key){
+  return !announceColorKnown(key) || key==="yellow" || key==="red";
+}
 async function editAnnouncement(){
   if(isHistoryMode()) return;
   if(!firebaseReady){ showConfigWarningOnce(); return; }
+  const prevText = atlasAnnouncement;
+  const prevColor = atlasAnnouncementColor;
   const val = prompt("全体向けアナウンスを入力してください(栽培管理の全タブの上部に、1行で流れて表示されます。対応が終わったら空にして決定すると消えます)", atlasAnnouncement || "");
   if(val===null) return;
   const text = val.replace(/\s+/g, " ").trim().slice(0, 200);
@@ -3093,12 +3219,24 @@ async function editAnnouncement(){
       else color = key;
     }
   }
+  let saved = false;
   try{
     await withDbTimeout(metaRef().set({ announcement:text, announcementColor:color }, { merge:true }), "announcement-set-timeout");
     atlasApplyAnnouncement(text, color);
     showToast(text ? "アナウンスを更新しました" + colorNote : "アナウンスを解除しました");
+    saved = true;
   }catch(e){
     connErrFail("アナウンスの保存", e);
+  }
+  if(!saved) return;
+  // 連絡文: 黄・赤のときだけ。内容が変わった時、または青から黄・赤に変えた時に出す。解除は、解除前が黄・赤だった時だけ出す
+  const wasImportant = !!prevText && announceIsImportantColor(prevColor);
+  if(text){
+    if(announceIsImportantColor(color) && (text!==prevText || !wasImportant)){
+      atlasOpenCultivationNotice({ kind:"announce", text });
+    }
+  }else if(wasImportant){
+    atlasOpenCultivationNotice({ kind:"announceClear", text:prevText });
   }
 }
 
@@ -3920,6 +4058,8 @@ function render(){
     if(isHistoryMode()) return;
     const sId=el.getAttribute("data-edit-alert");
     const sec=structures[currentTab].find(s=>s.id===sId);
+    const secName = sec.name;
+    const prevAlert = sec.alert||"";
     const val = prompt(`「${sec.name}」の注意アナウンスを入力してください(例:病気の発生など)朝・昼・夕の同じ場所すべてに反映されます。空欄で決定すると解除されます。`, sec.alert||"");
     if(val===null) return;
     pushUndo(currentTab);
@@ -3927,6 +4067,11 @@ function render(){
     const doneTabs = await setSectionFieldAllTabs(sId, sec.name, "alert", newAlert);
     render();
     showToast((newAlert ? "注意事項を更新しました" : "注意事項を削除しました") + (doneTabs.length>1 ? `（${doneTabs.map(t=>TAB_LABELS[t]).join("・")}に反映）` : ""));
+    if(newAlert){
+      if(newAlert!==prevAlert) atlasOpenCultivationNotice({ kind:"alert", place:secName, tabs:doneTabs, text:newAlert });
+    }else if(prevAlert){
+      atlasOpenCultivationNotice({ kind:"alertClear", place:secName, tabs:doneTabs, text:prevAlert });
+    }
   });
 });
   main.querySelectorAll("[data-edit-notice]").forEach(el=>{
@@ -3935,6 +4080,8 @@ function render(){
     if(isHistoryMode()) return;
     const sId=el.getAttribute("data-edit-notice");
     const sec=structures[currentTab].find(s=>s.id===sId);
+    const secName = sec.name;
+    const prevNotice = sec.notice||"";
     const val = prompt(`「${sec.name}」のアナウンスを入力してください(例:台風対応により換気を手動に変更中など)朝・昼・夕の同じ場所すべてに反映されます。空欄で決定すると解除されます。`, sec.notice||"");
     if(val===null) return;
     pushUndo(currentTab);
@@ -3942,6 +4089,11 @@ function render(){
     const doneTabs = await setSectionFieldAllTabs(sId, sec.name, "notice", newNotice);
     render();
     showToast((newNotice ? "お知らせを更新しました" : "お知らせを解除しました") + (doneTabs.length>1 ? `（${doneTabs.map(t=>TAB_LABELS[t]).join("・")}に反映）` : ""));
+    if(newNotice){
+      if(newNotice!==prevNotice) atlasOpenCultivationNotice({ kind:"notice", place:secName, tabs:doneTabs, text:newNotice });
+    }else if(prevNotice){
+      atlasOpenCultivationNotice({ kind:"noticeClear", place:secName, tabs:doneTabs, text:prevNotice });
+    }
   });
 });
     main.querySelectorAll("[data-edit-task]").forEach(el=>{
@@ -3960,6 +4112,14 @@ function render(){
     if(newAssigneeVal===null) return;
     const finalText = newText.trim();
     const finalAssignee = newAssigneeVal.trim();
+    const changed = (finalText!==originalText);   // 連絡文には担当者を入れないので、内容が変わった時だけ
+    const openNotice = (tabs)=>{
+      if(!changed) return;
+      atlasOpenCultivationNotice({
+        kind:"edit", place:sec.name, tabs,
+        text:finalText, beforeText:originalText
+      });
+    };
 
     const applyEditToCurrent = async ()=>{
       pushUndo(currentTab);
@@ -3988,6 +4148,7 @@ function render(){
       await applyEditToCurrent();
       render();
       showToast("タスクを更新しました");
+      openNotice([currentTab]);
       return;
     }
 
@@ -4003,6 +4164,7 @@ function render(){
       }
       render();
       showToast(selectedTabs.length ? `更新しました（${selectedTabs.map(t=>TAB_LABELS[t]).join("・")}にも反映）` : "タスクを更新しました");
+      openNotice([currentTab].concat(selectedTabs));
     }, {
       title: "他の時間帯にも同じ変更を反映しますか？",
       sub: "同じ内容のタスクが見つかりました。合わせて変更するものを選んでください",
@@ -4053,6 +4215,13 @@ function render(){
     const [sId,tId]=el.getAttribute("data-remove-task").split("|");
     const sourceSec = (structures[currentTab]||[]).find(s=>s.id===sId);
     const task = sourceSec ? sourceSec.tasks.find(t=>t.id===tId) : null;
+    const openNotice = (tabs)=>{
+      if(!sourceSec || !task) return;
+      atlasOpenCultivationNotice({
+        kind:"remove", place:sourceSec.name, tabs,
+        text:task.text
+      });
+    };
 
     const removeFromCurrent = async ()=>{
       pushUndo(currentTab);
@@ -4082,6 +4251,7 @@ function render(){
     if(matches.length===0){
       await removeFromCurrent();
       render();
+      openNotice([currentTab]);
       return;
     }
 
@@ -4096,6 +4266,7 @@ function render(){
       }
       render();
       showToast(selectedTabs.length ? `削除しました（${selectedTabs.map(t=>TAB_LABELS[t]).join("・")}からも削除）` : "削除しました");
+      openNotice([currentTab].concat(selectedTabs));
     });
   });
 });
@@ -4116,6 +4287,7 @@ function render(){
     await saveChecks(currentTab);
     render();
     showToast("場所を削除しました");
+    atlasOpenCultivationNotice({ kind:"removeSection", place:sec.name, tabs:[currentTab] });
   });
 });
   main.querySelectorAll("[data-add-btn]").forEach(btn=>{
@@ -4138,7 +4310,7 @@ function render(){
         if(sec) sec.tasks.push(newTask);
         return sections;
       });
-      let copied=[], skipped=[];
+      let copied=[], skipped=[], copiedTabs=[];
       for(const targetTab of targetTabs){
         let result="skipped";
         await transactStructure(targetTab, (sections)=>{
@@ -4149,7 +4321,7 @@ function render(){
           result="copied";
           return sections;
         });
-        if(result==="copied") copied.push(TAB_LABELS[targetTab]);
+        if(result==="copied"){ copied.push(TAB_LABELS[targetTab]); copiedTabs.push(targetTab); }
         else skipped.push(TAB_LABELS[targetTab]);
       }
       render();
@@ -4157,6 +4329,10 @@ function render(){
       if(copied.length) msg += `（${copied.join("・")}にもコピー）`;
       if(skipped.length) msg += `（${skipped.join("・")}は同名の場所がないかすでに同じ内容があるためスキップ）`;
       showToast(msg);
+      atlasOpenCultivationNotice({
+        kind:"add", place: sourceSec ? sourceSec.name : "", tabs:[currentTab].concat(copiedTabs),
+        text:val
+      });
     };
 
     const others = otherTabsOf(currentTab);
