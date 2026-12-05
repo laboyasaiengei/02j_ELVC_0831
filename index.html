@@ -2922,22 +2922,25 @@ const ATLAS_NOTICE_HEADS = {
 // 締めが「ありがとうございました」になる種類（それ以外は「よろしくお願いします」）
 const ATLAS_NOTICE_THANKS_KINDS = ["remove","removeSection","announceClear","alertClear","noticeClear"];
 function atlasBuildCultivationNotice(entries){
-  const blocks = [];
+  // 見出し（追加/削除/変更…）ごとにまとめる。同じ見出しは1回だけ出し、その下に場所ごとの内容を並べる
+  const groups = [];
   entries.forEach(en=>{
-    const tabsLabel = atlasFmtTabsForNotice(en.tabs || []);
-    const last = blocks[blocks.length-1];
-    const canMerge = last && (en.kind==="add" || en.kind==="remove")
-      && last.kind===en.kind && last.place===(en.place||"") && last.tabsLabel===tabsLabel;
-    if(canMerge) last.items.push(en);
-    else blocks.push({ kind:en.kind, place:en.place||"", tabsLabel, items:[en] });
+    const head = ATLAS_NOTICE_HEADS[en.kind] || "更新";
+    let g = groups.find(x=>x.head===head);
+    if(!g){
+      g = { head, thanks: ATLAS_NOTICE_THANKS_KINDS.indexOf(en.kind)>=0, items:[] };
+      groups.push(g);
+    }
+    g.items.push(en);
   });
   const lines = ["おつかれさまです"];
-  blocks.forEach((bk, i)=>{
-    const head = ATLAS_NOTICE_HEADS[bk.kind] || "更新";
-    lines.push(`【${i===0 ? "栽培管理・" : ""}${head}】`);
-    const where = `${bk.place} ${bk.tabsLabel}`.trim();
-    if(where) lines.push(where);   // 全体連絡には場所・時間帯の行を付けない
-    bk.items.forEach(it=>{
+  groups.forEach((g, i)=>{
+    lines.push(`【${i===0 ? "栽培管理・" : ""}${g.head}】`);
+    let prevWhere = null;
+    g.items.forEach(it=>{
+      const where = `${it.place || ""} ${atlasFmtTabsForNotice(it.tabs || [])}`.trim();
+      if(where && where!==prevWhere) lines.push(where);   // 全体連絡には場所・時間帯の行を付けない
+      prevWhere = where;
       if(it.kind==="edit"){
         lines.push("変更前");
         lines.push("・" + it.beforeText);
@@ -2949,7 +2952,7 @@ function atlasBuildCultivationNotice(entries){
         lines.push("・" + it.text);
       }
     });
-    lines.push(ATLAS_NOTICE_THANKS_KINDS.indexOf(bk.kind)>=0 ? "ありがとうございました" : "よろしくお願いします");
+    lines.push(g.thanks ? "ありがとうございました" : "よろしくお願いします");
   });
   return lines.join("\n");
 }
