@@ -2961,7 +2961,31 @@ function atlasRenderCultivationNotice(){
   document.getElementById("cultNoticeCount").textContent =
     `${atlasCultNoticeQueue.length}件の更新をまとめています。他にも更新がある場合は「続けて更新する」を押してください`;
 }
+// 連絡文にはURLを載せない（URLを消して、残った文だけ使う）
+function atlasStripUrls(text){
+  return String(text || "")
+    .replace(/https?:\/\/[\x21-\x7E]+/gi, (m)=>{
+      const tail = m.match(/[.,;:!?)\]}'"]+$/);   // URL直後の閉じカッコ・句読点は残す
+      return tail ? tail[0] : "";
+    })
+    .replace(/\(\s*\)|（\s*）|「\s*」|\[\s*\]/g, "")   // URLだけが入っていた空のカッコは消す
+    .replace(/[ \u3000]{2,}/g, " ")
+    .trim();
+}
 function atlasOpenCultivationNotice(info){
+  // URLは連絡文に載せない。URLだけで載せる内容が残らない時は、連絡文の画面自体を出さない
+  info = Object.assign({}, info);
+  if(info.kind==="edit"){
+    const before = atlasStripUrls(info.beforeText);
+    const after = atlasStripUrls(info.text);
+    if(before===after) return;                              // URLだけの変更は連絡しない
+    if(!before){ info.kind = "add"; info.text = after; }    // URLだけだったタスクに文章が入った
+    else if(!after){ info.kind = "remove"; info.text = before; }   // 文章のタスクがURLだけになった
+    else{ info.beforeText = before; info.text = after; }
+  }else if(info.kind!=="removeSection"){
+    info.text = atlasStripUrls(info.text);
+    if(!info.text) return;
+  }
   const now = Date.now();
   if(atlasCultNoticeSent || (now - atlasCultNoticeLastAt) > ATLAS_CULT_NOTICE_STALE_MS) atlasCultNoticeQueue = [];
   atlasCultNoticeSent = false;
@@ -2982,13 +3006,13 @@ function atlasOpenCultivationNotice(info){
         <button class="modal-close" id="cultNoticeCopy" style="background:var(--leaf-600); color:#fff;">コピー</button>
         <button class="modal-close" id="cultNoticeLine" style="background:#06C755; color:#fff;">LINEで送る</button>
         <button class="modal-close" id="cultNoticeNext">続けて更新する</button>
-        <button class="modal-close" id="cultNoticeSkip">スキップ（送らない）</button>
+        <button class="modal-close" id="cultNoticeSkip">スキップ</button>
       </div>`;
     document.body.appendChild(ov);
     document.getElementById("cultNoticeCopy").addEventListener("click", async ()=>{
       const ok = await atlasCopyTextToClipboard(document.getElementById("cultNoticeText").value);
       if(ok) atlasCultNoticeSent = true;
-      showToast(ok ? "コピーしました" : "コピーに失敗しました。文面を長押しして手動でコピーしてください");
+      showToast(ok ? "コピーしました" : "コピーに失敗しました。文面を手動でコピーしてください");
     });
     document.getElementById("cultNoticeLine").addEventListener("click", ()=>{
       atlasCultNoticeSent = true;
@@ -2997,7 +3021,7 @@ function atlasOpenCultivationNotice(info){
     document.getElementById("cultNoticeNext").addEventListener("click", ()=>{
       atlasCultNoticeSent = false;
       ov.classList.remove("show");
-      showToast("続けて更新できます。次の更新と合わせて1通にまとめます");
+      showToast("続けて更新できます。他の更新と1通にまとめます");
     });
     document.getElementById("cultNoticeSkip").addEventListener("click", ()=>{
       atlasCultNoticeQueue = [];
