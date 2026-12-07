@@ -2768,9 +2768,8 @@ const ATLAS_MSG_DOW = ["日","月","火","水","木","金","土"];
 const ATLAS_MSG_LOOKAHEAD_DAYS = 60;   // 何日先まで探すか
 let atlasDutyMsgSeq = 0;
 
-// 明日以降の当番日を集める。
-// mode "next": 直近の連続した休日のかたまり（土日・連休・祝日つなぎ）だけ / "all": 60日先まですべて
-async function atlasCollectHolidayDuty(mode){
+// 明日以降で一番近い休日（土日・連休・祝日つなぎ）の当番日を集める。
+async function atlasCollectHolidayDuty(){
   const start = new Date();
   start.setHours(0,0,0,0);
   start.setDate(start.getDate()+1);
@@ -2781,17 +2780,15 @@ async function atlasCollectHolidayDuty(mode){
     dates.push(dateKey(d));
   }
   await loadCalendarRange(dates);
-  let duty = dates.filter(ds=>isDutyDate(ds) || isWinterBreak(ds));
-  if(mode==="next" && duty.length){
-    const picked = [duty[0]];
-    for(let i=1; i<duty.length; i++){
-      const nxt = new Date(picked[picked.length-1]+"T00:00:00");
-      nxt.setDate(nxt.getDate()+1);
-      if(dateKey(nxt)===duty[i]) picked.push(duty[i]); else break;
-    }
-    duty = picked;
+  const duty = dates.filter(ds=>isDutyDate(ds) || isWinterBreak(ds));
+  if(!duty.length) return duty;
+  const picked = [duty[0]];
+  for(let i=1; i<duty.length; i++){
+    const nxt = new Date(picked[picked.length-1]+"T00:00:00");
+    nxt.setDate(nxt.getDate()+1);
+    if(dateKey(nxt)===duty[i]) picked.push(duty[i]); else break;
   }
-  return duty;
+  return picked;
 }
 function atlasBuildHolidayDutyMessage(duty){
   const lines = duty.map(ds=>{
@@ -2828,16 +2825,15 @@ async function atlasCopyTextToClipboard(text){
 }
 async function atlasRefreshDutyMessage(){
   const seq = ++atlasDutyMsgSeq;
-  const mode = document.getElementById("dutyMsgMode").value;
   const ta = document.getElementById("dutyMsgText");
   const btns = ["dutyMsgCopy","dutyMsgLine"].map(id=>document.getElementById(id));
   ta.value = "読み込み中…";
   btns.forEach(b=>{ b.disabled = true; });
   let duty = [];
-  try{ duty = await atlasCollectHolidayDuty(mode); }catch(e){}
-  if(seq !== atlasDutyMsgSeq) return;   // 途中で対象を切り替えた場合は古い結果を捨てる
+  try{ duty = await atlasCollectHolidayDuty(); }catch(e){}
+  if(seq !== atlasDutyMsgSeq) return;   // 続けて開き直した場合は古い結果を捨てる
   if(!duty.length){
-    ta.value = "明日から" + ATLAS_MSG_LOOKAHEAD_DAYS + "日以内に、当番が必要な休日はありません";
+    ta.value = "当番が必要な休日が見つかりませんでした";
     return;
   }
   ta.value = atlasBuildHolidayDutyMessage(duty);
@@ -2854,17 +2850,12 @@ function atlasEnsureDutyMessageModal(){
     <div class="modal-sheet">
       <div class="modal-title">休日当番のメッセージ</div>
       <div class="modal-sub">送る前に文面は自由に直せます</div>
-      <select id="dutyMsgMode" style="${boxStyle}">
-        <option value="next">直近の休日（連休はまとめて）</option>
-        <option value="all">明日以降の休日すべて（${ATLAS_MSG_LOOKAHEAD_DAYS}日先まで）</option>
-      </select>
       <textarea id="dutyMsgText" rows="9" style="${boxStyle} line-height:1.6; resize:vertical;"></textarea>
       <button class="modal-close" id="dutyMsgCopy" style="background:var(--leaf-600); color:#fff;">コピー</button>
       <button class="modal-close" id="dutyMsgLine" style="background:#06C755; color:#fff;">LINEで送る</button>
       <button class="modal-close" id="dutyMsgClose">閉じる</button>
     </div>`;
   document.body.appendChild(ov);
-  document.getElementById("dutyMsgMode").addEventListener("change", atlasRefreshDutyMessage);
   document.getElementById("dutyMsgCopy").addEventListener("click", async ()=>{
     const ok = await atlasCopyTextToClipboard(document.getElementById("dutyMsgText").value);
     showToast(ok ? "コピーしました" : "コピーに失敗しました。文面を長押しして手動でコピーしてください");
