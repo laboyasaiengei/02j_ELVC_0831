@@ -687,6 +687,22 @@
   .roster-check-row{ display:flex; align-items:center; gap:9px; padding:8px 2px; border-bottom:1px solid var(--line); font-size:13.5px; }
   .roster-check-row input{ width:19px; height:19px; }
   .roster-check-row label{ flex:1; min-width:0; }
+  .tag-badge{ display:inline-block; margin-left:5px; font-size:10.5px; font-weight:700; line-height:1; padding:3px 6px; border-radius:999px; border:1px solid var(--line); color:var(--ink); vertical-align:middle; }
+  .tag-badge[data-tag="D"]{ background:rgba(142,68,173,.16); }
+  .tag-badge[data-tag="M2"]{ background:rgba(41,128,185,.16); }
+  .tag-badge[data-tag="M1"]{ background:rgba(39,174,96,.16); }
+  .tag-badge[data-tag="B4"]{ background:rgba(230,126,34,.18); }
+  .pair-panel{ margin-top:12px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--leaf-100); }
+  .pair-panel summary{ font-size:13px; font-weight:700; color:var(--soil-800); cursor:pointer; }
+  .pair-panel .pair-head{ font-size:12px; font-weight:700; color:var(--ink-soft); margin:10px 0 5px; }
+  .pair-chips{ display:flex; flex-wrap:wrap; gap:5px; }
+  .pair-chip{ font-size:12px; padding:4px 9px; border-radius:999px; background:var(--surface-2,#fff); border:1px solid var(--line); }
+  .pair-row{ display:flex; gap:8px; align-items:baseline; font-size:12.5px; padding:5px 0; border-bottom:1px solid var(--line); }
+  .pair-row .pair-names{ flex:0 0 auto; font-weight:600; }
+  .pair-row .pair-months{ flex:1; min-width:0; color:var(--ink-soft); text-align:right; }
+  .pair-flag-new{ font-size:11px; font-weight:700; color:#fff; background:var(--leaf-600); border-radius:999px; padding:2px 8px; }
+  .pair-live{ margin-top:10px; font-size:12.5px; }
+  .roster-tag-select{ border:1px solid var(--line); border-radius:8px; padding:5px 6px; font-size:12.5px; background:var(--surface-2,#fff); color:var(--ink); }
   .roster-count-badge{ flex:0 0 auto; font-size:11px; font-weight:700; color:var(--leaf-600); background:var(--leaf-100); border-radius:999px; padding:3px 9px; white-space:nowrap; }
   .roster-count-circle{ margin-left:5px; font-size:13px; font-weight:700; color:var(--leaf-600); }
   .cal-day-info{ font-size:12.5px; color:var(--ink-soft); margin-bottom:10px; line-height:1.6; }
@@ -1105,7 +1121,7 @@ html[data-theme="dark"] .theme-toggle::before{ content:"☀️"; }
 <div class="modal-overlay" id="rosterModal">
   <div class="modal-sheet">
     <div class="modal-title">名簿を管理</div>
-    <div class="modal-sub">新規氏名追加、削除ができます(管理者のみ)</div>
+    <div class="modal-sub">新規氏名追加、削除、学年タグ(D / M1 / M2 / B4)の設定ができます(管理者のみ)</div>
     <div style="display:flex; gap:8px; margin-bottom:12px;">
       <input type="text" id="rosterNewName" placeholder="名前を入力" style="flex:1; border:1px solid var(--line); border-radius:10px; padding:9px;">
       <button id="rosterAddBtn" style="border:none; background:var(--leaf-600); color:#fff; border-radius:10px; padding:9px 14px; font-weight:700;">追加</button>
@@ -1168,7 +1184,7 @@ html[data-theme="dark"] .theme-toggle::before{ content:"☀️"; }
 <script>
 /* SENTINEL Central Diagnostic v0.2 — production automatic reporting; no user-entered data */
 (function(){
-const ATLAS_APP_VERSION='1.3.2';
+const ATLAS_APP_VERSION='1.3.3';
 window.__atlasAppVersion=ATLAS_APP_VERSION; // 本体側(別のscript)から参照できるように公開
 const APP='atlas-prod', VER=ATLAS_APP_VERSION, CFG={apiKey:"AIzaSyCZOI7sTRGn2xw6VWPkXblb8KW4TM_BcwU",authDomain:"dev-caesar.firebaseapp.com",projectId:"dev-caesar",storageBucket:"dev-caesar.firebasestorage.app",messagingSenderId:"339298618142",appId:"1:339298618142:web:69e5af56d4fb66840f170f"}, SITE="6LffvagtAAAAAMYORF3VlYDdUBemsfqunrxkArCo";
 const QK="sentinelDiagQueue.v0.2."+APP,RK="sentinelDiagRate.v0.2."+APP,origFetch=window.fetch.bind(window),recent=new Map();let app,auth,check,busy=false;
@@ -4769,19 +4785,31 @@ setInterval(()=>{
 /* ---- 名簿(ロースター) ---- */
 const ROSTER_DEFAULT = ["木下","清水","杉山","鈴木","諏訪田","瀬川","中野翔","伊藤","中野真","辻","増田","藤井","河野","新宮","杉本","滝口","中村","橋本","和田"];
 let roster = ROSTER_DEFAULT.slice();
+const ROSTER_TAG_OPTIONS = ["D","M1","M2","B4"];   // 学生ごとにどれか1つだけ付けられるタグ
+let rosterTags = {};   // { 名前: "D" | "M1" | "M2" | "B4" }（未設定の人は入れない）
+function cleanRosterTags(src){
+  const out = {};
+  if(src && typeof src==="object"){
+    Object.keys(src).forEach(n=>{ if(ROSTER_TAG_OPTIONS.indexOf(src[n])>=0) out[n]=src[n]; });
+  }
+  return out;
+}
 function rosterRef(){ return db.collection("duty_settings").doc("roster"); }
 async function loadRoster(){
   try{
     const snap = await withDbTimeout(rosterRef().get(), "roster-get-timeout");
     if(snap.exists && Array.isArray(snap.data().names) && snap.data().names.length){
       roster = snap.data().names;
+      rosterTags = cleanRosterTags(snap.data().tags);
     }else{
-      await withDbTimeout(rosterRef().set({ names: roster }), "roster-set-timeout");
+      await withDbTimeout(rosterRef().set({ names: roster, tags: rosterTags }), "roster-set-timeout");
     }
   }catch(e){ /* オフライン時などはデフォルトのまま */ }
 }
 async function saveRoster(){
-  try{ await rosterRef().set({ names: roster }); }catch(e){ toastFail("名簿の保存", e); }
+  // 名簿にいない人のタグは残さない
+  Object.keys(rosterTags).forEach(n=>{ if(roster.indexOf(n)<0) delete rosterTags[n]; });
+  try{ await rosterRef().set({ names: roster, tags: rosterTags }); }catch(e){ toastFail("名簿の保存", e); }
 }
 function openRosterModal(){
   renderRosterList();
@@ -4792,14 +4820,29 @@ function renderRosterList(){
   listEl.innerHTML = roster.map(n=>`
     <div class="special-date-row">
       <div class="sd-label">${escapeHtml(n)}</div>
+      <select class="roster-tag-select" data-roster-tag="${escapeHtml(n)}" aria-label="${escapeHtml(n)}のタグ">
+        <option value="">タグなし</option>
+        ${ROSTER_TAG_OPTIONS.map(t=>`<option value="${t}" ${rosterTags[n]===t?"selected":""}>${t}</option>`).join("")}
+      </select>
       <button data-roster-del="${escapeHtml(n)}">×</button>
     </div>`).join("") || `<div class="empty-note">名簿が空です</div>`;
+  listEl.querySelectorAll("[data-roster-tag]").forEach(sel=>{
+    sel.addEventListener("change", async ()=>{
+      const n = sel.getAttribute("data-roster-tag");
+      pushDutyUndo();
+      if(sel.value) rosterTags[n] = sel.value; else delete rosterTags[n];
+      await saveRoster();
+      scheduleDutyAutoBackup();
+      showToast(sel.value ? `「${n}」を${sel.value}にしました` : `「${n}」のタグを外しました`);
+    });
+  });
   listEl.querySelectorAll("[data-roster-del]").forEach(btn=>{
     btn.addEventListener("click", async ()=>{
       const n = btn.getAttribute("data-roster-del");
       if(!confirm(`「${n}」を名簿から削除します。よろしいですか？`)) return;
       pushDutyUndo();
       roster = roster.filter(x=>x!==n);
+      delete rosterTags[n];
       await saveRoster();
       scheduleDutyAutoBackup();
       renderRosterList();
@@ -4929,6 +4972,7 @@ let dutyUndoStack = [];
 function dutySnapshot(){
   return {
     roster: roster.slice(),
+    rosterTags: Object.assign({}, rosterTags),
     specialDates: JSON.parse(JSON.stringify(specialDates))
   };
 }
@@ -4955,6 +4999,7 @@ async function undoDuty(){
   if(dutyUndoStack.length===0) return;
   const prev = dutyUndoStack.pop();
   roster = prev.roster;
+  rosterTags = prev.rosterTags || {};
   await saveRoster();
   await applySpecialDatesSnapshot(prev.specialDates);
   updateDutyUndoBtn();
@@ -4967,6 +5012,7 @@ async function createDutyBackup(silent){
   try{
     await dutyBackupsCol().add({
       roster: roster.slice(),
+      rosterTags: Object.assign({}, rosterTags),
       specialDates: JSON.parse(JSON.stringify(specialDates)),
       fiscalPresets: JSON.parse(JSON.stringify(fiscalPresets)),
       auto: !!silent,
@@ -5089,6 +5135,7 @@ function renderDutyBackupListPage(){
         const data = snap.data();
         pushDutyUndo();
         roster = data.roster || roster;
+        rosterTags = cleanRosterTags(data.rosterTags);
         await saveRoster();
         if(Array.isArray(data.fiscalPresets)){
           fiscalPresets = data.fiscalPresets;
@@ -6309,6 +6356,65 @@ async function renderCalendarPanel(el){
     }).join("");
   }
 }
+/* ---- ペア履歴（当番の割り振り用） ---- */
+function atlasPairKey(a,b){ return [a,b].sort().join("\u0000"); }
+function atlasTagBadge(n){
+  const t = rosterTags[n];
+  return t ? `<span class="tag-badge" data-tag="${t}">${t}</span>` : "";
+}
+function atlasNameWithTag(n){ return escapeHtml(n) + atlasTagBadge(n); }
+// months: { "2026-10": 2, ... } → "10月×2・11月"（年が違うものは「25年10月」と年を付ける）
+function atlasFmtPairMonths(months, refYear){
+  return Object.keys(months).sort().map(ym=>{
+    const y = Number(ym.slice(0,4)), m = Number(ym.slice(5,7));
+    return (y===refYear ? `${m}月` : `${y}年${m}月`) + (months[ym]>1 ? `×${months[ym]}` : "");
+  }).join("・");
+}
+// 全日の当番表から、人どうしのペア履歴を作る（編集中の日そのものは含めない）
+function atlasBuildPairHistory(allCal, excludeDs){
+  const hist = {};
+  Object.keys(allCal).forEach(otherDs=>{
+    if(otherDs===excludeDs) return;
+    const ppl = allCal[otherDs] || [];
+    const ym = otherDs.slice(0,7);
+    for(let i=0;i<ppl.length;i++){
+      for(let j=i+1;j<ppl.length;j++){
+        if(ppl[i]===ppl[j]) continue;
+        const k = atlasPairKey(ppl[i], ppl[j]);
+        if(!hist[k]) hist[k] = {};
+        hist[k][ym] = (hist[k][ym]||0) + 1;
+      }
+    }
+  });
+  return hist;
+}
+// 対応可能な人どうしのペア一覧: 未ペアと、組んだことのあるペア(月つき)
+function atlasBuildPairPanel(availNames, hist, refYear){
+  if(availNames.length<2){
+    return `<div class="pair-panel"><b style="font-size:13px;">ペア履歴</b><div class="empty-note" style="padding:8px 0 0;">対応可能な人が2人以上いるとペアの履歴を表示します</div></div>`;
+  }
+  const never = [], done = [];
+  for(let i=0;i<availNames.length;i++){
+    for(let j=i+1;j<availNames.length;j++){
+      const a = availNames[i], b = availNames[j];
+      const months = hist[atlasPairKey(a,b)];
+      if(months) done.push({a,b,months}); else never.push({a,b});
+    }
+  }
+  const neverHtml = never.length
+    ? `<div class="pair-chips">${never.map(x=>`<span class="pair-chip">${atlasNameWithTag(x.a)}×${atlasNameWithTag(x.b)}</span>`).join("")}</div>`
+    : `<div class="empty-note" style="padding:4px 0;">すべてのペアが組んだことのある組み合わせです</div>`;
+  const doneHtml = done.length
+    ? done.map(x=>`<div class="pair-row"><span class="pair-names">${atlasNameWithTag(x.a)}×${atlasNameWithTag(x.b)}</span><span class="pair-months">${escapeHtml(atlasFmtPairMonths(x.months, refYear))}</span></div>`).join("")
+    : `<div class="empty-note" style="padding:4px 0;">まだありません</div>`;
+  return `<details class="pair-panel" open>
+    <summary>ペア履歴（対応可能な${availNames.length}人）</summary>
+    <div class="pair-head">🆕 まだ組んだことがない（${never.length}組）</div>
+    ${neverHtml}
+    <div class="pair-head">組んだことがある（${done.length}組・月）</div>
+    ${doneHtml}
+  </details>`;
+}
 async function openCalendarDayModal(ds){
   const d = new Date(ds+"T00:00:00");
   const dow = ["日","月","火","水","木","金","土"][d.getDay()];
@@ -6368,8 +6474,13 @@ async function openCalendarDayModal(ds){
     infoHtml += pickList.length ? pickList.map(n=>`
       <div class="roster-check-row">
         <input type="checkbox" id="calpick-${n}" ${assigned.includes(n)?"checked":""}>
-        <label for="calpick-${n}">${escapeHtml(n)}<span class="roster-count-circle" title="今月の担当回数（かっこ内は累計）">${monthCounts[n]||0}回(累計${counts[n]||0})</span>${prio[n]?" ★優先希望":(wanterNames.includes(n)?" (対応可能)":"")}</label>
+        <label for="calpick-${n}">${escapeHtml(n)}${atlasTagBadge(n)}<span class="roster-count-circle" title="今月の担当回数（かっこ内は累計）">${monthCounts[n]||0}回(累計${counts[n]||0})</span>${prio[n]?" ★優先希望":(wanterNames.includes(n)?" (対応可能)":"")}</label>
       </div>`).join("") : `<div class="empty-note">この日に当番がいません</div>`;
+    // ペア履歴: 対応可能な人どうしの組み合わせ（今選んでいる人のペアは、下の「選択中」にすぐ出る）
+    const pairHist = atlasBuildPairHistory(allCal, ds);
+    const availNames = pickList.filter(n=>wanterNames.includes(n));
+    const refYear = Number(ds.slice(0,4));
+    infoHtml += `<div class="pair-live" id="calPairLive"></div>` + atlasBuildPairPanel(availNames, pairHist, refYear);
     infoHtml += `
       <label class="roster-check-row" for="calChangeMark" style="margin-top:10px; border-top:1px solid var(--line);">
         <input type="checkbox" id="calChangeMark" ${calendarChanged[ds]?"checked":""}>
@@ -6378,6 +6489,28 @@ async function openCalendarDayModal(ds){
       <button id="calDaySave" style="width:100%; margin-top:12px; border:none; background:var(--leaf-600); color:#fff; border-radius:10px; padding:11px; font-weight:700; cursor:pointer;">この内容で保存</button>`;
 
     bodyEl.innerHTML = infoHtml;
+    const updatePairLive = ()=>{
+      const liveEl = document.getElementById("calPairLive");
+      if(!liveEl) return;
+      const checked = pickList.filter(n=>document.getElementById(`calpick-${n}`).checked);
+      if(checked.length<2){
+        liveEl.innerHTML = `<span style="color:var(--ink-soft);">2人以上を選ぶと、選んだ人どうしのペア履歴がここに出ます</span>`;
+        return;
+      }
+      const rows = [];
+      for(let i=0;i<checked.length;i++){
+        for(let j=i+1;j<checked.length;j++){
+          const months = pairHist[atlasPairKey(checked[i], checked[j])];
+          rows.push(`<div class="pair-row"><span class="pair-names">${atlasNameWithTag(checked[i])}×${atlasNameWithTag(checked[j])}</span><span class="pair-months">${months ? escapeHtml(atlasFmtPairMonths(months, refYear)) : `<span class="pair-flag-new">未</span>`}</span></div>`);
+        }
+      }
+      liveEl.innerHTML = `<b style="font-size:12.5px;">選択中のペア</b>${rows.join("")}`;
+    };
+    pickList.forEach(n=>{
+      const cb = document.getElementById(`calpick-${n}`);
+      if(cb) cb.addEventListener("change", updatePairLive);
+    });
+    updatePairLive();
     document.getElementById("calDaySave").addEventListener("click", async ()=>{
       const picked = pickList.filter(n=>document.getElementById(`calpick-${n}`).checked);
       const markChanged = document.getElementById("calChangeMark").checked;
