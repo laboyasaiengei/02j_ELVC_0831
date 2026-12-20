@@ -1449,13 +1449,24 @@ async function atlasRestAuthRequest(){
   atlasRestAuthReady=true;
   return true;
 }
-/* ---- 管理者セッション（メモリのみ。localStorage/sessionStorageには保存しない） ----
-   ログアウト（管理者モード解除）するか、ページを閉じる/再読み込みするまで有効。
+/* ---- 管理者セッション ----
+   ログアウト（管理者モード解除）するまで有効。アプリを閉じて開き直してもログイン状態を保つため、
+   refreshToken だけを localStorage に保存する（IDトークンはメモリのみ・起動時に再取得）。
    IDトークン(約1時間)は refreshToken で自動更新する。 */
+const ATLAS_ADMIN_REFRESH_KEY = "atlasAdminRefresh.v1";
 let atlasAdminIdToken = "";
 let atlasAdminRefreshToken = "";
 let atlasAdminExpiresAt = 0;   // IDトークン自体の有効期限
 let atlasAdminRefreshing = null;
+
+function atlasAdminPersist(){
+  try{
+    if(atlasAdminRefreshToken) localStorage.setItem(ATLAS_ADMIN_REFRESH_KEY, atlasAdminRefreshToken);
+    else localStorage.removeItem(ATLAS_ADMIN_REFRESH_KEY);
+  }catch(e){}
+}
+// 起動時：保存済みの refreshToken があれば復元（IDトークンは後で自動取得される）
+try{ atlasAdminRefreshToken = localStorage.getItem(ATLAS_ADMIN_REFRESH_KEY) || ""; }catch(e){}
 
 function atlasAdminIsActive(){
   return !!atlasAdminRefreshToken;
@@ -1465,6 +1476,7 @@ function atlasAdminLogout(){
   atlasAdminRefreshToken = "";
   atlasAdminExpiresAt = 0;
   atlasAdminRefreshing = null;
+  atlasAdminPersist();
 }
 // IDトークンが切れかけなら更新する。通信エラー時は例外（セッションは維持）、
 // Firebaseに明確に拒否された時（パスワード変更・アカウント無効化など）はログアウトして false。
@@ -1489,11 +1501,16 @@ async function atlasAdminRefreshIdToken(force){
     if(!data.id_token) throw new Error("ADMIN_REFRESH_NO_TOKEN");
     atlasAdminIdToken = data.id_token;
     if(data.refresh_token) atlasAdminRefreshToken = data.refresh_token;
+    atlasAdminPersist();
     atlasAdminExpiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000 - 60000;
     return true;
   })().finally(()=>{ atlasAdminRefreshing = null; });
   return atlasAdminRefreshing;
 }
+// 起動時に保存済みセッションが今も有効か確認する。
+// Firebaseに明確に拒否された場合は atlasAdminLogout() が呼ばれ、画面も自動でロック表示に戻る。
+// 通信エラー（オフライン等）の場合はセッションを維持する。
+if(atlasAdminRefreshToken){ atlasAdminRefreshIdToken(true).catch(()=>{}); }
 const ATLAS_LOGIN_FAIL_KEY = "atlasAdminLoginFail.v1";
 const ATLAS_LOGIN_FAIL_LIMIT = 3;
 const ATLAS_LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
@@ -1549,6 +1566,7 @@ async function atlasAdminLogin(email, password){
   atlasAdminIdToken = data.idToken;
   atlasAdminRefreshToken = data.refreshToken;
   atlasAdminExpiresAt = Date.now() + tokenLife;
+  atlasAdminPersist();
   return true;
 }
 async function atlasRestAuthHeaders(){
