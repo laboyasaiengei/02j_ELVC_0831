@@ -1,5 +1,18 @@
 <!DOCTYPE html>
 <html lang="ja">
+<style>
+  html.ios-top-blur header.top{
+    padding-top:calc(31px + env(safe-area-inset-top));
+  }
+</style>
+<script>
+(function(){
+  var standalone = window.navigator.standalone === true;
+  var tallIPhone = /iPhone/.test(navigator.userAgent)
+    && Math.max(screen.width, screen.height) >= 844;
+  if(standalone && tallIPhone) document.documentElement.classList.add("ios-top-blur");
+})();
+</script>
 <head>
 <meta charset="UTF-8">
 <script>
@@ -1184,7 +1197,7 @@ html[data-theme="dark"] .theme-toggle::before{ content:"☀️"; }
 <script>
 /* SENTINEL Central Diagnostic v0.2 — production automatic reporting; no user-entered data */
 (function(){
-const ATLAS_APP_VERSION='1.3.3';
+const ATLAS_APP_VERSION='1.4';
 window.__atlasAppVersion=ATLAS_APP_VERSION; // 本体側(別のscript)から参照できるように公開
 const APP='atlas-prod', VER=ATLAS_APP_VERSION, CFG={apiKey:"AIzaSyCZOI7sTRGn2xw6VWPkXblb8KW4TM_BcwU",authDomain:"dev-caesar.firebaseapp.com",projectId:"dev-caesar",storageBucket:"dev-caesar.firebasestorage.app",messagingSenderId:"339298618142",appId:"1:339298618142:web:69e5af56d4fb66840f170f"}, SITE="6LffvagtAAAAAMYORF3VlYDdUBemsfqunrxkArCo";
 const QK="sentinelDiagQueue.v0.2."+APP,RK="sentinelDiagRate.v0.2."+APP,origFetch=window.fetch.bind(window),recent=new Map();let app,auth,check,busy=false;
@@ -5305,8 +5318,9 @@ function isDutyDate(dateStr){
   const d = new Date(dateStr+"T00:00:00");
   if(isWeekend(d)) return true;
   if(japaneseHolidayName(d)) return true;
-  // 冬季休業(group:"newyear")は管理者のカレンダー専用の表示なので、当番が必要な日の判定には使わない
-  if(specialDates[dateStr] && specialDates[dateStr].custom && specialDates[dateStr].group!=="newyear") return true;
+  const sd = specialDates[dateStr];
+  // 追加した管理日と、長期休業(group:"newyear")の日は平日でも当番あり
+  if(sd && (sd.custom || sd.group==="newyear")) return true;
   return false;
 }
 
@@ -5721,31 +5735,26 @@ function monthDates(year,month){ // month: 0-11
   return { first, list };
 }
 
-/* ---- 冬季休業(12月の当番と一緒に登録・表示する特例日グループ) ----
-   special_datesに group:"newyear" 付きで保存する(バックアップ/復元/取消もそのまま対応)。
-   管理者ログイン中のカレンダー画面(と月指定データ表示)だけで、12月の一覧に翌年1月の冬季休業分をつなげて出す。 */
+/* ---- 長期休業(冬季休業・お盆など) ----
+   special_datesに group:"newyear" 付きで保存(既存データ互換のためキー名はそのまま)。名前は label。 */
 function newYearDates(all){
-  // 冬季休業の日は、希望表・カレンダーとも誰でも表示する(all引数は互換のため残している)
   return Object.keys(specialDates).filter(ds=>specialDates[ds] && specialDates[ds].group==="newyear").sort();
 }
 function isWinterBreak(ds){
   return !!(specialDates[ds] && specialDates[ds].group==="newyear");
 }
-function calLabelFor(ds){ // カレンダー画面用のラベル(冬季休業の日は「冬季休業」と出す)
-  return isWinterBreak(ds) ? "冬季休業" : labelForDate(ds);
+function isWinterAny(ds){ return isWinterBreak(ds); }
+function vacationName(ds){ return (specialDates[ds] && specialDates[ds].label) || "冬季休業"; }
+function calLabelFor(ds){
+  return isWinterBreak(ds) ? vacationName(ds) : labelForDate(ds);
 }
-function isWinterAny(ds){ // 希望表用: 冬季休業の日か
-  return !!(specialDates[ds] && specialDates[ds].group==="newyear");
+function newYearLastJanDay(year, all){ // 1/1から続く休業の最終日(なければ0)
+  let day = 0;
+  while(day<31 && isWinterBreak(year+"-01-"+pad2(day+1))) day++;
+  return day;
 }
-function newYearLastJanDay(year, all){ // year年1月の冬季休業の最終日(なければ0)
-  const jan = newYearDates(all).filter(ds=>ds.indexOf(year+"-01-")===0);
-  return jan.length ? parseInt(jan[jan.length-1].slice(8),10) : 0;
-}
-// 当番管理画面用の「その月に並べる日付一覧」。
-// allMonths: 同じ画面に並べる月([{year,month}])。12月が一緒に出る場合だけ1月側から冬季休業分を除き、二重表示を避ける。
 function dutyMonthList(m, allMonths, all){
   let list = monthDates(m.year, m.month).list.slice();
-  if(newYearDates(all).length===0) return list;
   if(m.month===11){
     const last = newYearLastJanDay(m.year+1, all);
     for(let day=1; day<=last; day++) list.push((m.year+1)+"-01-"+pad2(day));
@@ -5763,52 +5772,70 @@ function newYearCarryText(m, all){
   const last = newYearLastJanDay(m.year+1, all);
   return last ? `1/${last}まで` : "";
 }
+function vacationPeriods(){ // 連続する同じ名前の日を1つの期間にまとめる
+  const periods = [];
+  newYearDates().forEach(ds=>{
+    const last = periods[periods.length-1];
+    const prev = new Date(ds+"T00:00:00");
+    prev.setDate(prev.getDate()-1);
+    if(last && last.name===vacationName(ds) && last.dates[last.dates.length-1]===dateKey(prev)) last.dates.push(ds);
+    else periods.push({ name:vacationName(ds), dates:[ds] });
+  });
+  return periods;
+}
 async function setupNewYearHoliday(){
   const fmt = ds=>{ const d=new Date(ds+"T00:00:00"); return (d.getMonth()+1)+"/"+d.getDate(); };
-  const cur = newYearDates();
-  if(cur.length){
-    if(confirm(`現在の冬季休業: ${fmt(cur[0])}〜${fmt(cur[cur.length-1])}\n解除しますか？\n「キャンセル」を選ぶと日程の変更へ進みます。`)){
+  const range = p=>`${p.name} ${fmt(p.dates[0])}〜${fmt(p.dates[p.dates.length-1])}`;
+  const today = getTodayStr();
+  const periods = vacationPeriods().filter(p=>p.dates[p.dates.length-1] >= today);
+  if(periods.length){
+    const ans = prompt(
+      "登録中の長期休業:\n" + periods.map((p,i)=>`${i+1}: ${range(p)}`).join("\n") +
+      "\n\n解除するときは番号を入力。新しく追加するときは空欄のままOK", "");
+    if(ans===null) return;
+    if(ans.trim()){
+      const p = periods[Number(ans.trim())-1];
+      if(!p){ showToast("番号が正しくありません"); return; }
+      if(!confirm(`${range(p)} を解除しますか？`)) return;
       pushDutyUndo();
       try{
-        await Promise.all(cur.map(ds=>specialDatesCol().doc(ds).delete()));
-        cur.forEach(ds=>{ delete specialDates[ds]; });
+        await Promise.all(p.dates.map(ds=>specialDatesCol().doc(ds).delete()));
+        p.dates.forEach(ds=>{ delete specialDates[ds]; });
         scheduleDutyAutoBackup();
-        showToast("冬季休業を解除しました");
-      }catch(e){ toastFail("冬季休業の解除", e); }
+        showToast("解除しました");
+      }catch(e){ toastFail("長期休業の解除", e); }
       renderDutyPanel();
       return;
     }
   }
-  const y = new Date().getFullYear();
-  const startStr = await atlasPickDateWheel(cur.length ? cur[0] : `${y}-12-29`, "冬季休業の開始日");
+  const month = new Date().getMonth()+1;
+  const input = prompt("休業の名前を入力してください", (month>=4 && month<=9) ? "お盆休業" : "冬季休業");
+  if(input===null) return;
+  const name = input.trim();
+  if(!name){ showToast("名前を入力してください"); return; }
+  const startStr = await atlasPickDateWheel(today, `${name}の開始日`);
   if(startStr===null) return;
-  const defEnd = cur.length ? cur[cur.length-1]
-    : (startStr.slice(5,7)==="12" ? `${parseInt(startStr.slice(0,4),10)+1}-01-03` : startStr);
-  const endStr = await atlasPickDateWheel(defEnd < startStr ? startStr : defEnd, "冬季休業の終了日");
+  const endStr = await atlasPickDateWheel(startStr, `${name}の終了日`);
   if(endStr===null) return;
   if(endStr < startStr){ showToast("終了日は開始日以降を選んでください"); return; }
   const dates = [];
   const sd0 = new Date(startStr+"T00:00:00");
-  for(let i=0; i<40; i++){
-    const dt = new Date(sd0.getFullYear(), sd0.getMonth(), sd0.getDate()+i);
-    const ds = dateKey(dt);
+  for(let i=0; i<62; i++){
+    const ds = dateKey(new Date(sd0.getFullYear(), sd0.getMonth(), sd0.getDate()+i));
     if(ds > endStr) break;
     dates.push(ds);
   }
-  if(dates[dates.length-1] !== endStr){ showToast("冬季休業は最長でも約1か月以内で指定してください"); return; }
+  if(dates[dates.length-1] !== endStr){ showToast("休業は約2か月以内で指定してください"); return; }
   pushDutyUndo();
   try{
-    const keep = new Set(dates);
-    await Promise.all(cur.filter(ds=>!keep.has(ds)).map(ds=>specialDatesCol().doc(ds).delete()));
-    cur.filter(ds=>!keep.has(ds)).forEach(ds=>{ delete specialDates[ds]; });
     for(const ds of dates){
-      const data = Object.assign({}, specialDates[ds] || {}, { custom:false, label:"", group:"newyear" });
+      const data = Object.assign({}, specialDates[ds] || {}, { custom:false, label:name, group:"newyear" });
       await specialDatesCol().doc(ds).set(data);
       specialDates[ds] = data;
     }
     scheduleDutyAutoBackup();
-    showToast(`冬季休業 ${fmt(dates[0])}〜${fmt(dates[dates.length-1])} を登録しました`);
-  }catch(e){ toastFail("冬季休業の登録", e); }
+    showToast(`${name} ${fmt(startStr)}〜${fmt(endStr)} を登録しました`);
+  }catch(e){ toastFail("長期休業の登録", e); }
   renderDutyPanel();
 }
 
@@ -5952,7 +5979,7 @@ async function renderDataPanel(el){
 function prefRowHtml(ds, editable){
   const d = new Date(ds+"T00:00:00");
   const dow = ["日","月","火","水","木","金","土"][d.getDay()];
-  const label = isWinterAny(ds) ? "冬季休業" : labelForDate(ds);
+    const label = calLabelFor(ds);
   const wants = preferences[ds] || {};
   const prio = priorities[ds] || {};
   const names = Object.keys(wants).filter(n=>wants[n]);
@@ -6179,7 +6206,7 @@ function renderSpecialDateList(){
     return `
       <div class="special-date-row">
         <div class="sd-date">${ds}</div>
-        <div class="sd-label">${escapeHtml(sd.group==="newyear" ? "冬季休業" : (sd.label||""))}${sd.custom?" (追加日)":""}</div>
+        <div class="sd-label">${escapeHtml(sd.group==="newyear" ? vacationName(ds) : (sd.label||""))}${sd.custom?" (追加日)":""}</div>
         <button data-sd-del="${ds}">×</button>
       </div>`;
   }).join("") : `<div class="empty-note">まだ登録がありません</div>`;
@@ -6254,7 +6281,7 @@ async function renderCalendarPanel(el){
   <div class="duty-actions-row"><div class="scroll-row">
     <button class="lock-btn" id="monthDataBtn">🔒 月を指定してデータ表示</button>
     <button class="lock-btn" id="specialDateBtn">🔒 特例日を管理</button>
-    <button class="lock-btn" id="newYearBtn">❄️ 冬季休業を設定</button>
+        <button class="lock-btn" id="newYearBtn">✈️ 長期休業を設定</button>
   </div></div>` : ``}`;
     months.forEach((m, mIdx)=>{
     const list = dutyMonthList(m, months);
